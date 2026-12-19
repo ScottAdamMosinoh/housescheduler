@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HouseRota</title>
+<!--
+SETUP (optional Firebase sync). Without it, data stays in each person's browser only.
+1. Firebase console > Firestore Database > create. 2. Project settings > add Web app > copy config into FIREBASE_CONFIG below.
+3. Firestore rules (no "list" so codes can't be enumerated):
+   match /databases/{d}/documents { match /households/{id} { allow get, create, update: if true; } }
+4. Everyone enters the same household code on first open. Use a long, unguessable one.
+-->
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#15233b;--mut:#62708a;--acc:#2747c9;--tint:#e3e9fb;--line:#d3dbe5;--ok:#1d8a5f;--warn:#c2410c}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1624;--card:#18223a;--ink:#e8edf7;--mut:#93a2c0;--acc:#7c97ff;--tint:#232f55;--line:#2b3858;--ok:#4cc38f;--warn:#fb923c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif}
+#app{max-width:880px;margin:0 auto;padding:14px 14px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+h1{font-size:22px;margin:0;letter-spacing:-.02em}h2{font-size:17px;margin:0 0 10px}
+nav{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:14px}
+nav button{flex:1;border:0;background:none;color:var(--mut);padding:9px 4px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer}
+nav button.on{background:var(--acc);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.mut{color:var(--mut);font-size:13px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}.row .g{flex:1;min-width:0}
+.done .nm{text-decoration:line-through;color:var(--mut)}
+.chip{display:inline-block;color:#fff;border-radius:99px;padding:1px 10px;font-size:13px;font-weight:600;white-space:nowrap}
+input,select,button{font:inherit;color:var(--ink)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:8px 10px;max-width:100%}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ok)}
+.pri{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:9px 14px;font-weight:600;cursor:pointer}
+.ghost{background:none;border:1px solid var(--line);border-radius:9px;padding:6px 10px;cursor:pointer}
+.x{background:none;border:0;color:var(--mut);cursor:pointer;font-size:18px}
+.bar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--line);padding:4px;text-align:center;font-size:13px}
+th{background:var(--tint);font-weight:600}td.t{background:var(--tint);white-space:nowrap;font-weight:600}
+.cell{width:100%;min-width:62px;min-height:34px;border:0;border-radius:7px;background:none;cursor:pointer;color:var(--mut)}
+.cell:hover{background:var(--tint)}.cell.past{opacity:.35;cursor:default}
+.today{box-shadow:inset 0 -3px 0 var(--acc)}
+.form{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.stat{font-size:13px;color:var(--mut)}.ok{color:var(--ok)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style></head><body><div id="app"></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const FIREBASE_CONFIG={
+  apiKey:"AIzaSyAZkW-fM5ROI7pZVG4405OAeS43WLw8yhk",
+  authDomain:"house-scheduler-e0e4c.firebaseapp.com",
+  projectId:"house-scheduler-e0e4c",
+  storageBucket:"house-scheduler-e0e4c.firebasestorage.app",
+  messagingSenderId:"894376204493",
+  appId:"1:894376204493:web:afeab03ef2ea83db96f184"
+};
+const SLOTS=['08:00','10:00','12:00','14:00','16:00','18:00','20:00'];
+const COLS=['#2747c9','#c2410c','#0f766e','#a21caf','#b45309','#be123c','#4d7c0f','#0369a1'];
+const DEF={members:[],chores:[{id:'c1',name:'Clean the house',freq:'weekly'},{id:'c2',name:'Clean the toilet',freq:'weekly'},{id:'c3',name:'Take out the rubbish',freq:'weekly'}],over:{},done:{},bk:[],max:3};
+const $=s=>document.querySelector(s),uid=()=>Math.random().toString(36).slice(2,8);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const iso=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const mon=d=>{d=new Date(d);d.setHours(12,0,0,0);d.setDate(d.getDate()-(d.getDay()+6)%7);return d};
+const add=(d,n)=>{d=new Date(d);d.setDate(d.getDate()+n);return d};
+const wkIdx=m=>Math.round((m-new Date(2024,0,1,12))/6048e5);
+const fmt=d=>new Date(d).toLocaleDateString('en-MY',{day:'numeric',month:'short'});
+const day=d=>new Date(d).toLocaleDateString('en-MY',{weekday:'short'});
+let code=localStorage.getItem('hr_code')||'',me=localStorage.getItem('hr_me')||'',view='home',cw=0,lw=0,ref=null,S=load();
+function load(){try{return Object.assign(JSON.parse(JSON.stringify(DEF)),JSON.parse(localStorage.getItem('hr_'+code)||'{}'))}catch(e){return JSON.parse(JSON.stringify(DEF))}}
+function save(){localStorage.setItem('hr_'+code,JSON.stringify(S));if(ref)ref.set(JSON.parse(JSON.stringify(S))).catch(e=>alert('Sync failed: '+e.message));render()}
+function connect(){ref=null;if(!FIREBASE_CONFIG||!code||typeof firebase==='undefined')return;
+ if(!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);
+ ref=firebase.firestore().collection('households').doc(code);
+ ref.onSnapshot(s=>{if(s.exists){S=Object.assign(JSON.parse(JSON.stringify(DEF)),s.data());render()}else ref.set(JSON.parse(JSON.stringify(S)))},e=>alert('Sync error: '+e.message))}
+const nm=id=>(S.members.find(m=>m.id===id)||{name:'Unassigned'}).name;
+const col=id=>COLS[Math.max(0,S.members.findIndex(m=>m.id===id))%COLS.length];
+const chip=id=>id?`<span class=chip style="background:${col(id)}">${esc(nm(id))}</span>`:'<span class=mut>nobody</span>';
+function who(c,ci,wk){const o=S.over[c.id+'|'+wk];if(o&&S.members.some(m=>m.id===o))return o;
+ const a=S.members.filter(m=>!m.away);if(!a.length)return null;
+ const p=c.freq==='fortnightly'?Math.floor(wk/2):wk;return a[((p+ci)%a.length+a.length)%a.length].id}
+/* actions */
+function join(){const v=$('#cd').value.trim().toLowerCase();if(v.length<4)return alert('Use at least 4 characters.');
+ code=v;localStorage.setItem('hr_code',v);S=load();connect();render()}
+function leave(){if(!confirm('Leave this household on this device?'))return;localStorage.removeItem('hr_code');code='';ref=null;render()}
+function setMe(v){me=v;localStorage.setItem('hr_me',v);render()}
+function go(v){view=v;render()}
+function addMember(){const n=$('#mn').value.trim();if(!n)return;S.members.push({id:uid(),name:n,away:false});save()}
+function delMember(id){if(!confirm('Remove '+nm(id)+'? Their future bookings are cleared.'))return;S.members=S.members.filter(m=>m.id!==id);S.bk=S.bk.filter(b=>b.m!==id);save()}
+function away(id){const m=S.members.find(m=>m.id===id);m.away=!m.away;save()}
+function addChore(){const n=$('#cn').value.trim();if(!n)return;S.chores.push({id:uid(),name:n,freq:$('#cf').value});save()}
+function delChore(id){if(confirm('Delete this chore?')){S.chores=S.chores.filter(c=>c.id!==id);save()}}
+function reassign(cid,wk,v){const k=cid+'|'+wk;v?S.over[k]=v:delete S.over[k];save()}
+function tick(cid,wk){const k=cid+'|'+wk;S.done[k]?delete S.done[k]:S.done[k]=1;save()}
+function setMax(v){S.max=Math.max(1,+v||1);save()}
+function book(d,s){if(!me)return alert('Choose who you are at the top first.');
+ const b=S.bk.find(x=>x.d===d&&x.s===s);
+ if(b){if(b.m===me||confirm('Remove '+nm(b.m)+"'s booking?")){S.bk=S.bk.filter(x=>x!==b);save()}return}
+ if(new Date(d+'T'+SLOTS[s]+':00')<new Date())return;
+ const w=iso(mon(d+'T12:00'));
+ if(S.bk.filter(x=>x.m===me&&iso(mon(x.d+'T12:00'))===w).length>=S.max)return alert('You already have '+S.max+' slots that week. Cancel one to book another.');
+ S.bk.push({d,s,m:me});save()}
+/* views */
+const V={
+home(){if(!S.members.length)return `<div class=card><h2>Welcome</h2><p>Add your housemates in the House tab to start the rotation.</p><button class=pri onclick="go('house')">Add housemates</button></div>`;
+ if(!me)return `<div class=card><h2>Who are you?</h2><p class=mut>Pick your name in the top right to see your week.</p></div>`;
+ const wk=wkIdx(mon(new Date())),td=iso(new Date());
+ const mine=S.chores.map((c,i)=>({c,w:who(c,i,wk)})).filter(x=>x.w===me);
+ const nb=S.bk.filter(b=>b.m===me&&b.d>=td).sort((a,b)=>(a.d+a.s).localeCompare(b.d+b.s));
+ const tl=S.bk.filter(b=>b.d===td).sort((a,b)=>a.s-b.s);
+ return `<div class=card><h2>Your chores this week</h2>${mine.map(({c})=>`<div class="row ${S.done[c.id+'|'+wk]?'done':''}"><input type=checkbox ${S.done[c.id+'|'+wk]?'checked':''} onchange="tick('${c.id}',${wk})" aria-label="Done"><span class="g nm">${esc(c.name)}</span></div>`).join('')||'<p class=mut>Nothing assigned to you this week.</p>'}</div>
+ <div class=card><h2>Your laundry slots</h2>${nb.map(b=>`<div class=row><span class=g>${day(b.d+'T12:00')} ${fmt(b.d+'T12:00')}, ${SLOTS[b.s]}–${String(+SLOTS[b.s].slice(0,2)+2).padStart(2,'0')}:00</span></div>`).join('')||'<p class=mut>No upcoming slots. Book one in Laundry.</p>'}</div>
+ <div class=card><h2>Laundry today</h2>${tl.map(b=>`<div class=row><span class=g>${SLOTS[b.s]}</span>${chip(b.m)}</div>`).join('')||'<p class=mut>The machine is free all day.</p>'}</div>`},
+chores(){const base=mon(new Date()),st=add(base,cw*7),wk=wkIdx(base)+cw;
+ const heads=[0,1,2,3,4,5].map(i=>`<th>${fmt(add(st,i*7))}</th>`).join('');
+ return `<div class=card><div class=bar><button class=ghost onclick="cw--;render()">‹ Prev</button><strong>Week of ${fmt(st)}</strong><button class=ghost onclick="cw++;render()">Next ›</button></div>
+ ${S.chores.map((c,i)=>{const w=who(c,i,wk),k=c.id+'|'+wk;return `<div class="row ${S.done[k]?'done':''}"><input type=checkbox ${S.done[k]?'checked':''} onchange="tick('${c.id}',${wk})" aria-label="Done"><div class=g><div class=nm>${esc(c.name)}</div><div class=stat>${c.freq}</div></div>
+ <select onchange="reassign('${c.id}',${wk},this.value)" aria-label="Assign ${esc(c.name)}"><option value="">Auto: ${esc(nm(who({...c,id:'_'},i,wk)))}</option>${S.members.map(m=>`<option value=${m.id} ${S.over[k]===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select><button class=x onclick="delChore('${c.id}')" aria-label="Delete chore">×</button></div>`}).join('')||'<p class=mut>No chores yet.</p>'}
+ <div class=form><input id=cn placeholder="New chore, e.g. Wipe kitchen"><select id=cf><option>weekly</option><option>fortnightly</option></select><button class=pri onclick=addChore()>Add chore</button></div></div>
+ <div class=card><h2>Next 6 weeks</h2><div class=wrap><table><tr><th></th>${heads}</tr>${S.chores.map((c,i)=>`<tr><td class=t>${esc(c.name)}</td>${[0,1,2,3,4,5].map(n=>`<td>${chip(who(c,i,wkIdx(base)+cw+n))}</td>`).join('')}</tr>`).join('')}</table></div>
+ <p class=mut>Rotation goes in turn, offset per chore so nobody gets every job. Away housemates are skipped. Pick a name in the dropdown to override one week.</p></div>`},
+laundry(){const st=add(mon(new Date()),lw*7),days=[0,1,2,3,4,5,6].map(i=>add(st,i)),td=iso(new Date()),now=new Date();
+ const w=iso(st),used=me?S.bk.filter(x=>x.m===me&&iso(mon(x.d+'T12:00'))===w).length:0;
+ return `<div class=card><div class=bar><button class=ghost onclick="lw--;render()">‹ Prev</button><strong>Week of ${fmt(st)}</strong><button class=ghost onclick="lw++;render()">Next ›</button></div>
+ <p class=stat>${me?`You have used <b>${used}</b> of ${S.max} slots this week.`:'Choose who you are at the top to book.'} Tap a free slot to book, tap yours to cancel.</p>
+ <div class=wrap><table><tr><th></th>${days.map(d=>`<th class="${iso(d)===td?'today':''}">${day(d)}<br>${fmt(d)}</th>`).join('')}</tr>
+ ${SLOTS.map((t,s)=>`<tr><td class=t>${t}</td>${days.map(d=>{const k=iso(d),b=S.bk.find(x=>x.d===k&&x.s===s),past=new Date(k+'T'+t+':00')<now;
+ return `<td><button class="cell ${past?'past':''}" ${past&&!b?'disabled':''} onclick="book('${k}',${s})" aria-label="${k} ${t}">${b?chip(b.m):(past?'':'+')}</button></td>`}).join('')}</tr>`).join('')}</table></div>
+ <p class=mut>Each slot is 2 hours. Please clear the machine when your slot ends.</p></div>`},
+house(){return `<div class=card><h2>Housemates</h2>${S.members.map(m=>`<div class=row>${chip(m.id)}<span class=g>${m.away?'<span class=stat>Away: skipped in rotations</span>':''}</span><button class=ghost onclick="away('${m.id}')">${m.away?'Back home':'Mark away'}</button><button class=x onclick="delMember('${m.id}')" aria-label="Remove">×</button></div>`).join('')||'<p class=mut>Nobody yet. Add the first housemate below.</p>'}
+ <div class=form><input id=mn placeholder="Name" onkeydown="if(event.key==='Enter')addMember()"><button class=pri onclick=addMember()>Add housemate</button></div></div>
+ <div class=card><h2>Laundry rules</h2><label>Max slots per person per week <input type=number min=1 max=14 value=${S.max} style="width:70px" onchange="setMax(this.value)"></label></div>
+ <div class=card><h2>Household</h2><p>Code: <b>${esc(code)}</b></p><p class=stat>${ref?'<span class=ok>Synced with Firebase.</span> Changes appear for everyone live.':'Not synced: data is saved only in this browser. Add a Firebase config to share it.'}</p><button class=ghost onclick=leave()>Leave household</button></div>`}
+};
+function render(){const a=$('#app');
+ if(!code){a.innerHTML=`<div class=card style="margin-top:12vh"><h1>HouseRota</h1><p>Chore rotations and laundry slots for your house. Enter a code your housemates share, and everyone who uses it sees the same schedule.</p><div class=form><input id=cd placeholder="e.g. rumah-bangsar-7k2x" onkeydown="if(event.key==='Enter')join()"><button class=pri onclick=join()>Open household</button></div></div>`;return}
+ a.innerHTML=`<header><h1>HouseRota</h1><label class=stat>I'm <select onchange="setMe(this.value)"><option value="">choose…</option>${S.members.map(m=>`<option value=${m.id} ${m.id===me?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label></header>
+ <nav>${[['home','Home'],['chores','Chores'],['laundry','Laundry'],['house','House']].map(([k,l])=>`<button class="${view===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('')}</nav>${V[view]()}`}
+connect();render();
+</script></body></html>
