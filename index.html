@@ -41,6 +41,13 @@ th{background:var(--tint);font-weight:600}td.t{background:var(--tint);white-spac
 .today{box-shadow:inset 0 -3px 0 var(--acc)}
 .form{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .stat{font-size:13px;color:var(--mut)}.ok{color:var(--ok)}
+.cal td{height:56px;vertical-align:top;text-align:left;padding:3px;font-size:12px;width:14.28%}
+.cal td.o{opacity:.4}.dn{display:inline-block;min-width:20px;text-align:center;font-weight:600;border-radius:99px}
+.dn.tdy{background:var(--acc);color:#fff}
+.pill{display:block;width:100%;border:0;background:var(--acc);color:#fff;border-radius:6px;padding:1px 3px;margin-top:2px;font-size:11px;cursor:pointer}
+.cal td.cs{height:auto;background:var(--tint);opacity:1;padding:5px 6px}
+.cb{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:3px 10px;margin:2px 4px 2px 0;cursor:pointer;font-size:12px}
+.cb.d{text-decoration:line-through;color:var(--mut)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </style></head><body><div id="app"></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -65,7 +72,7 @@ const add=(d,n)=>{d=new Date(d);d.setDate(d.getDate()+n);return d};
 const wkIdx=m=>Math.round((m-new Date(2024,0,1,12))/6048e5);
 const fmt=d=>new Date(d).toLocaleDateString('en-MY',{day:'numeric',month:'short'});
 const day=d=>new Date(d).toLocaleDateString('en-MY',{weekday:'short'});
-let code=localStorage.getItem('hr_code')||'',me=localStorage.getItem('hr_me')||'',view='home',cw=0,lw=0,ref=null,S=load();
+let code=localStorage.getItem('hr_code')||'',me=localStorage.getItem('hr_me')||'',view='home',cw=0,lw=0,hm=0,ref=null,S=load();
 function load(){try{return Object.assign(JSON.parse(JSON.stringify(DEF)),JSON.parse(localStorage.getItem('hr_'+code)||'{}'))}catch(e){return JSON.parse(JSON.stringify(DEF))}}
 function save(){localStorage.setItem('hr_'+code,JSON.stringify(S));if(ref)ref.set(JSON.parse(JSON.stringify(S))).catch(e=>alert('Sync failed: '+e.message));render()}
 function connect(){ref=null;if(!FIREBASE_CONFIG||!code||typeof firebase==='undefined')return;
@@ -84,6 +91,7 @@ function join(){const v=$('#cd').value.trim().toLowerCase();if(v.length<4)return
 function leave(){if(!confirm('Leave this household on this device?'))return;localStorage.removeItem('hr_code');code='';ref=null;render()}
 function setMe(v){me=v;localStorage.setItem('hr_me',v);render()}
 function go(v){view=v;render()}
+function openWeek(d){lw=Math.round((mon(d+'T12:00')-mon(new Date()))/6048e5);view='laundry';render()}
 function addMember(){const n=$('#mn').value.trim();if(!n)return;S.members.push({id:uid(),name:n,away:false});save()}
 function delMember(id){if(!confirm('Remove '+nm(id)+'? Their future bookings are cleared.'))return;S.members=S.members.filter(m=>m.id!==id);S.bk=S.bk.filter(b=>b.m!==id);save()}
 function away(id){const m=S.members.find(m=>m.id===id);m.away=!m.away;save()}
@@ -102,14 +110,18 @@ function book(d,s){if(!me)return alert('Choose who you are at the top first.');
 /* views */
 const V={
 home(){if(!S.members.length)return `<div class=card><h2>Welcome</h2><p>Add your housemates in the House tab to start the rotation.</p><button class=pri onclick="go('house')">Add housemates</button></div>`;
- if(!me)return `<div class=card><h2>Who are you?</h2><p class=mut>Pick your name in the top right to see your week.</p></div>`;
- const wk=wkIdx(mon(new Date())),td=iso(new Date());
- const mine=S.chores.map((c,i)=>({c,w:who(c,i,wk)})).filter(x=>x.w===me);
- const nb=S.bk.filter(b=>b.m===me&&b.d>=td).sort((a,b)=>(a.d+a.s).localeCompare(b.d+b.s));
- const tl=S.bk.filter(b=>b.d===td).sort((a,b)=>a.s-b.s);
- return `<div class=card><h2>Your chores this week</h2>${mine.map(({c})=>`<div class="row ${S.done[c.id+'|'+wk]?'done':''}"><input type=checkbox ${S.done[c.id+'|'+wk]?'checked':''} onchange="tick('${c.id}',${wk})" aria-label="Done"><span class="g nm">${esc(c.name)}</span></div>`).join('')||'<p class=mut>Nothing assigned to you this week.</p>'}</div>
- <div class=card><h2>Your laundry slots</h2>${nb.map(b=>`<div class=row><span class=g>${day(b.d+'T12:00')} ${fmt(b.d+'T12:00')}, ${SLOTS[b.s]}–${String(+SLOTS[b.s].slice(0,2)+2).padStart(2,'0')}:00</span></div>`).join('')||'<p class=mut>No upcoming slots. Book one in Laundry.</p>'}</div>
- <div class=card><h2>Laundry today</h2>${tl.map(b=>`<div class=row><span class=g>${SLOTS[b.s]}</span>${chip(b.m)}</div>`).join('')||'<p class=mut>The machine is free all day.</p>'}</div>`},
+ if(!me)return `<div class=card><h2>Who are you?</h2><p class=mut>Pick your name in the top right to see your calendar.</p></div>`;
+ const now=new Date(),m1=new Date(now.getFullYear(),now.getMonth()+hm,1,12),last=new Date(now.getFullYear(),now.getMonth()+hm+1,0,12),td=iso(now);
+ let st=mon(m1),rows='';
+ while(st<=last){const wk=wkIdx(st);
+  const mine=S.chores.map((c,i)=>({c,w:who(c,i,wk)})).filter(x=>x.w===me);
+  const cells=[0,1,2,3,4,5,6].map(i=>{const d=add(st,i),k=iso(d),bs=S.bk.filter(b=>b.m===me&&b.d===k).sort((x,y)=>x.s-y.s);
+   return `<td class="${d.getMonth()!==m1.getMonth()?'o':''}"><span class="dn ${k===td?'tdy':''}">${d.getDate()}</span>${bs.map(b=>`<button class=pill onclick="openWeek('${k}')">${SLOTS[b.s]}</button>`).join('')}</td>`}).join('');
+  rows+=`<tr>${cells}</tr><tr><td colspan=7 class=cs>${mine.map(({c})=>{const dn=S.done[c.id+'|'+wk];return `<button class="cb ${dn?'d':''}" onclick="tick('${c.id}',${wk})">${dn?'✓':'○'} ${esc(c.name)}</button>`}).join('')||'<span class=stat>No chores this week</span>'}</td></tr>`;
+  st=add(st,7)}
+ return `<div class=card><div class=bar><button class=ghost onclick="hm--;render()">‹</button><strong>${m1.toLocaleDateString('en-MY',{month:'long',year:'numeric'})}</strong><button class=ghost onclick="hm++;render()">›</button></div>
+ <div class=wrap><table class=cal><tr>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<th>${d}</th>`).join('')}</tr>${rows}</table></div>
+ <p class=mut>Under each week are your chores; tap one to tick it off. Blue times are your laundry slots; tap one to open that week.</p></div>`},
 chores(){const base=mon(new Date()),st=add(base,cw*7),wk=wkIdx(base)+cw;
  const heads=[0,1,2,3,4,5].map(i=>`<th>${fmt(add(st,i*7))}</th>`).join('');
  return `<div class=card><div class=bar><button class=ghost onclick="cw--;render()">‹ Prev</button><strong>Week of ${fmt(st)}</strong><button class=ghost onclick="cw++;render()">Next ›</button></div>
